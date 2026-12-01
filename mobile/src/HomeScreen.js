@@ -10,7 +10,7 @@ const USER_TEXT = {
   picked_up: 'Your items are on the truck and heading to the destination.',
 };
 
-export default function HomeScreen({ session, focus, summary, avail, onAvail, goTab, onLogout }) {
+export default function HomeScreen({ session, focus, summary, avail, onAvail, goTab, onLogout, onEnablePush, pushEnabled }) {
   const isDriver = session.user.role === 'driver';
   const [done, setDone] = useState(0);
   const [total, setTotal] = useState(0);
@@ -84,6 +84,12 @@ export default function HomeScreen({ session, focus, summary, avail, onAvail, go
       </View>
 
       <Tile icon="history" title={isDriver ? 'Job history' : 'Trip history'} sub={isDriver ? 'Your completed jobs' : 'Your past and current requests'} onPress={() => goTab('history')} />
+
+      <View style={[s.card, { marginTop: 4 }]}>
+        <Text style={s.h2}>Trip notifications</Text>
+        <Text style={s.muted}>Get alerts when a driver accepts your request or your trip status changes.</Text>
+        <Btn title={pushEnabled ? 'Notifications enabled' : 'Enable notifications'} onPress={onEnablePush} disabled={pushEnabled} />
+      </View>
 
       <ChangePasswordCard />
     </ScrollView>

@@ -5,12 +5,22 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#106826"
+        }
+      ],
+      "expo-font"
+    ],
     "icon": "./assets/icon.png",
-    "backgroundColor": "#1c2333",
+    "backgroundColor": "#ffffff",
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "contain",
-      "backgroundColor": "#1c2333"
+      "backgroundColor": "#ffffff"
     },
     "ios": {
       "supportsTablet": false,
@@ -23,12 +33,20 @@
     },
     "android": {
       "package": "com.mytruckmovers.app",
-      "permissions": ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "CAMERA"],
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "CAMERA"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#1c2333"
+        "backgroundColor": "#ffffff"
       },
-      "config": { "googleMaps": { "apiKey": "YOUR_GOOGLE_MAPS_API_KEY_FOR_STANDALONE_BUILDS" } }
+      "config": {
+        "googleMaps": {
+          "apiKey": "YOUR_GOOGLE_MAPS_API_KEY_FOR_STANDALONE_BUILDS"
+        }
+      }
     },
     "web": {
       "favicon": "./assets/favicon.png"

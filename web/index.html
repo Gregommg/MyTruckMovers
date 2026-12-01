@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MyTruckMovers</title>
   <meta name="theme-color" content="#1c2333">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="MyTruckMovers">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="32x32" href="assets/icon-32.png">
   <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
@@ -13,6 +16,14 @@
 </head>
 <body>
   <div id="toast" class="toast hidden"></div>
+  <aside id="installPrompt" class="install-prompt hidden" role="dialog" aria-labelledby="installPromptTitle">
+    <div>
+      <strong id="installPromptTitle">Install MyTruckMovers</strong>
+      <p id="installPromptText">Add the app to your device for quick access.</p>
+    </div>
+    <button id="installApp" class="btn primary" type="button">Install app</button>
+    <button id="closeInstallPrompt" class="linkbtn" type="button" aria-label="Dismiss install prompt">Not now</button>
+  </aside>
 
   <!-- HOME (public landing page) -->
   <section id="landing" class="landing hidden">
@@ -48,7 +59,8 @@
         <div class="step"><span>3</span><p>Track the truck live until your items are delivered.</p></div>
       </div>
     </div>
-    <footer class="lfoot">MyTruckMovers</footer>
+    <footer class="lfoot">
+            <p>&copy; 2026 All rights reserved.</p>MyTruckMovers.</footer>
   </section>
 
   <!-- AUTH -->
@@ -114,12 +126,13 @@
         <button class="navtab" data-view="Map"><i data-i="map"></i><span>Request</span></button>
         <button class="navtab" data-view="History"><i data-i="history"></i><span>Trips</span></button>
       </nav>
+      <button class="btn small enable-push hidden" type="button">Enable notifications</button>
       <span id="userGreeting" class="who"></span>
       <button class="btn small logout"><i data-i="log-out"></i> Log out</button>
     </header>
 
     <div class="view page" id="userHome">
-      <h1 id="userHello"></h1>
+      <div class="userHello"><h1 id="userHello"></h1></div>
       <div id="userActiveCard" class="card"></div>
       <div class="stats">
         <div class="stat"><i data-i="check"></i><b id="uStatDone">0</b><span>Trips completed</span></div>
@@ -185,6 +198,7 @@
         <button class="navtab" data-view="Map"><i data-i="navigation"></i><span>Jobs</span></button>
         <button class="navtab" data-view="History"><i data-i="history"></i><span>History</span></button>
       </nav>
+      <button class="btn small enable-push hidden" type="button">Enable notifications</button>
       <span id="driverGreeting" class="who"></span>
       <button class="btn small logout"><i data-i="log-out"></i> Log out</button>
     </header>
@@ -195,7 +209,7 @@
         <h2>My status</h2>
         <div class="seg"><button class="avail-btn" data-v="offline"><i data-i="power"></i> Offline</button><button class="avail-btn" data-v="empty"><i data-i="truck"></i> Empty</button><button class="avail-btn" data-v="dropping_off"><i data-i="flag"></i> Dropping off soon</button></div>
         <p class="hint">Go online so customers can see your truck and you can receive job alerts.</p>
-      </div>
+      </div><br>
       <div id="driverJobCard" class="card"></div>
       <div class="stats">
         <div class="stat"><i data-i="check"></i><b id="dStatDone">0</b><span>Jobs completed</span></div>

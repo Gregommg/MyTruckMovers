@@ -2,3 +2,6 @@ node_modules/
 server/.env
 server/trackmovers.db*
 server/uploads/
+server/data/*.db*
+server/data/uploads/
+.env.example

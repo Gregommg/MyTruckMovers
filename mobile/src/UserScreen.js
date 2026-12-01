@@ -257,6 +257,10 @@ function PayBox({ req, phone: defaultPhone, onUpdate }) {
     return () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
   }, [status]);
 
+  const payable = ['pending', 'accepted', 'picked_up', 'completed'].includes(req.status) &&
+    !(req.status === 'pending' && Number(req.expires_at) <= Date.now());
+  if (!payable && status !== 'paid' && status !== 'pending') return null;
+
   const pay = async () => {
     setBusy(true);
     try {

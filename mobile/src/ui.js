@@ -1,11 +1,13 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Text, TouchableOpacity, StyleSheet, View } from 'react-native';
+import { Image, Text, TouchableOpacity, StyleSheet, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Marker } from 'react-native-maps';
 
 export const C = { bg: '#f4f6fa', card: '#fff', ink: '#1c2333', muted: '#6b7386', brand: '#ff7a00', bad: '#dc2626', ok: '#16a34a', blue: '#2563eb', line: '#e3e7ef' };
 
-export const Icon = ({ name, size = 20, color = C.ink, style }) => <MaterialCommunityIcons name={name} size={size} color={color} style={style} />;
+export const Icon = ({ name, size = 20, color = C.ink, style }) => name === 'truck'
+  ? <Image source={require('../assets/truck-icon.png')} style={[{ width: size, height: size, resizeMode: 'contain' }, style]} accessible={false} />
+  : <MaterialCommunityIcons name={name} size={size} color={color} style={style} />;
 
 export const Btn = ({ title, onPress, kind = 'primary', disabled, style, icon }) => {
   const fg = kind === 'danger' ? C.bad : kind === 'ghost' ? C.ink : '#fff';

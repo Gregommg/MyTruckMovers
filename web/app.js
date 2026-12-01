@@ -31,6 +31,101 @@ function toast(msg, isErr = false) {
 const SCREENS = ['landing', 'auth', 'userApp', 'driverApp'];
 const show = (id) => SCREENS.forEach((x) => $('#' + x).classList.toggle('hidden', x !== id));
 
+/* ------------------------------ install + push ------------------------------ */
+let deferredInstallPrompt = null;
+const installPanel = $('#installPrompt');
+const installText = $('#installPromptText');
+const installButton = $('#installApp');
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/service-worker.js').catch((error) => console.error('Service worker registration failed:', error.message));
+}
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+  installButton.textContent = 'Install app';
+  installText.textContent = 'Add the app to your device for quick access.';
+});
+window.addEventListener('appinstalled', () => {
+  installPanel.classList.add('hidden');
+  localStorage.setItem('tm_install_dismissed', 'true');
+});
+$('#closeInstallPrompt').onclick = () => {
+  installPanel.classList.add('hidden');
+  localStorage.setItem('tm_install_dismissed', 'true');
+};
+installButton.onclick = async () => {
+  if (!deferredInstallPrompt) {
+    installText.textContent = /iPad|iPhone|iPod/.test(navigator.userAgent)
+      ? 'Open the Share menu in Safari, then choose “Add to Home Screen”.'
+      : 'Open your browser menu and choose “Install app” or “Add to Home screen”.';
+    return;
+  }
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  installPanel.classList.add('hidden');
+};
+if (!isStandalone() && localStorage.getItem('tm_install_dismissed') !== 'true') {
+  setTimeout(() => installPanel.classList.remove('hidden'), 3500);
+}
+
+function decodeBase64Url(value) {
+  const padding = '='.repeat((4 - value.length % 4) % 4);
+  const raw = atob((value + padding).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, (character) => character.charCodeAt(0));
+}
+
+async function registerWebPush(subscription) {
+  await api('/push-subscriptions', { method: 'POST', body: { platform: 'web', subscription: subscription.toJSON() } });
+  document.querySelectorAll('.enable-push').forEach((button) => {
+    button.textContent = 'Notifications enabled';
+    button.disabled = true;
+  });
+}
+
+async function setupWebPush() {
+  const buttons = [...document.querySelectorAll('.enable-push')];
+  if (!cfg.webPushPublicKey || !('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+  buttons.forEach((button) => {
+    button.classList.remove('hidden');
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') throw new Error('Allow notifications in your browser settings to receive trip alerts.');
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: decodeBase64Url(cfg.webPushPublicKey),
+        });
+        await registerWebPush(subscription);
+        toast('Push notifications enabled.');
+      } catch (error) {
+        button.disabled = false;
+        toast(error.message, true);
+      }
+    };
+  });
+
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.getSubscription();
+  if (subscription) await registerWebPush(subscription);
+}
+
+async function unregisterWebPush() {
+  if (!('serviceWorker' in navigator)) return;
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.getSubscription();
+  if (!subscription) return;
+  try {
+    await api('/push-subscriptions', { method: 'DELETE', body: { platform: 'web', subscription: subscription.toJSON() } });
+  } finally {
+    await subscription.unsubscribe();
+  }
+}
+
 /* ------------------------------ formatting ------------------------------ */
 const fmtDist = (m) => (m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`);
 function fmtMin(sec) {
@@ -235,7 +330,11 @@ $('#authForm').onsubmit = async (e) => {
     $('#authSubmit').disabled = false;
   }
 };
-document.querySelectorAll('.logout').forEach((b) => (b.onclick = () => { localStorage.removeItem('tm_token'); location.reload(); }));
+document.querySelectorAll('.logout').forEach((b) => (b.onclick = async () => {
+  try { await unregisterWebPush(); } catch (error) { console.error('Could not remove push subscription:', error.message); }
+  localStorage.removeItem('tm_token');
+  location.reload();
+}));
 
 /* in-app views: Home | Map | History */
 const VIEW_IDS = { Home: 'Home', Map: 'MapView', History: 'History' };
@@ -283,6 +382,7 @@ async function boot() {
   APP = me.role;
   socket = io({ auth: { token } });
   show(APP + 'App');
+  setupWebPush().catch((error) => console.error('Could not restore push subscription:', error.message));
   document.querySelectorAll(`#${APP}App .navtab`).forEach((b) => (b.onclick = () => setView(b.dataset.view)));
   APP === 'driver' ? initDriver() : initUser();
   bindViewGo(document);
@@ -508,8 +608,14 @@ let payPoll = null;
 function renderPayBox(r) {
   const el = $('#payBox');
   if (!cfg.mpesaEnabled) return el.classList.add('hidden');
-  el.classList.remove('hidden');
   const status = r.payment_status || 'unpaid';
+  const payable = ['pending', 'accepted', 'picked_up', 'completed'].includes(r.status) &&
+    !(r.status === 'pending' && Number(r.expires_at) <= Date.now());
+  if (!payable && status !== 'paid' && status !== 'pending') {
+    clearInterval(payPoll); payPoll = null;
+    return el.classList.add('hidden');
+  }
+  el.classList.remove('hidden');
   const badge = `<span class="pay-status ${status}">${ic(PAY_ICON[status])} ${PAY_LABEL[status]}</span>`;
 
   if (status === 'paid') {
@@ -602,7 +708,6 @@ async function initDriver() {
   syncAvail();
   $('#pickedUp').onclick = () => jobStep('pickup');
   $('#delivered').onclick = () => jobStep('complete');
-  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
   bindChangePassword('driver');
 
   socket.on('request:new', ({ request, notify }) => {
@@ -610,7 +715,9 @@ async function initDriver() {
     renderOpen();
     if (notify && !D.job) {
       toast(`New request near you: ${money(request.price)}`);
-      if ('Notification' in window && Notification.permission === 'granted') new Notification('MyTruckMovers', { body: `New request near you: ${money(request.price)}` });
+      if ('Notification' in window && Notification.permission === 'granted' && !document.hidden) {
+        new Notification('MyTruckMovers', { body: `New request near you: ${money(request.price)}` });
+      }
     }
   });
   socket.on('request:removed', ({ id }) => { D.list = D.list.filter((x) => x.id !== id); renderOpen(); });

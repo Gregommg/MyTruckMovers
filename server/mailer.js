@@ -1,7 +1,5 @@
-// Sends password-reset codes by email. If SMTP isn't configured, it logs the
-// code to the console instead so the app still works during local development.
-let nodemailer;
-try { nodemailer = require('nodemailer'); } catch { /* dependency not installed yet */ }
+// Sends password-reset codes through Resend, with SMTP as a fallback.
+const nodemailer = require('nodemailer');
 
 let transporter = null, tried = false;
 function getTransporter() {
@@ -18,13 +16,29 @@ function getTransporter() {
 }
 
 async function sendMail({ to, subject, text }) {
-  const t = getTransporter();
-  if (!t) {
-    console.log(`[mail] SMTP not configured — would send to ${to}: "${subject}" — ${text}`);
-    return { sent: false };
+  if (process.env.RESEND_API_KEY) {
+    if (!process.env.MAIL_FROM) throw new Error('Set MAIL_FROM to a verified sender address.');
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(10000),
+      body: JSON.stringify({ from: process.env.MAIL_FROM, to, subject, text }),
+    });
+    if (!response.ok) throw new Error(`Resend email delivery failed (HTTP ${response.status}).`);
+    return { sent: true, provider: 'resend' };
   }
-  await t.sendMail({ from: process.env.MAIL_FROM || 'MyTruckMovers <no-reply@example.com>', to, subject, text });
-  return { sent: true };
+
+  const t = getTransporter();
+  if (t) {
+    await t.sendMail({ from: process.env.MAIL_FROM || 'MyTruckMovers <no-reply@example.com>', to, subject, text });
+    return { sent: true, provider: 'smtp' };
+  }
+  if (process.env.NODE_ENV === 'production') throw new Error('Configure RESEND_API_KEY or SMTP_HOST to send email.');
+  console.info(`[mail] Local development reset email for ${to}: ${text}`);
+  return { sent: false, provider: 'console' };
 }
 
 module.exports = { sendMail };

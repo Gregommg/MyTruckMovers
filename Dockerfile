@@ -3,9 +3,6 @@
 # or any host that can run a Docker image.
 FROM node:20-alpine
 
-# better-sqlite3 needs to compile a small native addon
-RUN apk add --no-cache python3 make g++
-
 WORKDIR /app
 COPY server/package.json server/package-lock.json ./server/
 RUN cd server && npm ci --omit=dev
@@ -15,9 +12,7 @@ COPY web ./web
 
 ENV NODE_ENV=production
 ENV PORT=4000
-# Data (SQLite DB + driver document uploads) lives here — mount a volume at this
-# path so it survives restarts and redeploys.
-ENV DB_PATH=/app/server/data/trackmovers.db
+# Driver document uploads live here — mount persistent storage at this path.
 ENV UPLOADS_DIR=/app/server/data/uploads
 RUN mkdir -p /app/server/data
 
