@@ -142,12 +142,12 @@ User-uploaded truck photos and map imagery are content, not app icons, and are n
 ## Configuration (`server/.env`)
 
 Core: `PORT`, `JWT_SECRET`, `ADMIN_KEY`, `APP_BASE_URL`, `NEARBY_KM`, `RETRY_MINUTES`, `MAX_RETRIES`, `REQUIRE_APPROVAL`, `ROUTING_URL`.
-Storage: `DATABASE_URL`, `PGSSL`, `UPLOADS_DIR` (see "Deploying" — use persistent PostgreSQL and file storage in production).
+Storage: `DATABASE_URL`, `PGSSL`, `UPLOADS_DIR`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`.
 M-Pesa: `MPESA_ENV`, `MPESA_SHORTCODE_TYPE`, `MPESA_SHORTCODE`, `MPESA_PASSKEY`, `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_CALLBACK_URL`, `MPESA_CALLBACK_SECRET`.
 Email: `RESEND_API_KEY`, `MAIL_FROM`; optional SMTP fallback: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`.
 Web Push: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Native Expo Push: optional `EXPO_ACCESS_TOKEN`; the EAS project ID is stored in the mobile app configuration.
 
-The current `truckmover` repository stores uploaded driver documents on its configured filesystem and does not use Cloudinary. Render's `/tmp/uploads` is ephemeral; use persistent storage or add durable object storage before relying on uploaded documents in production.
+Driver truck photos and ID/passport PDFs are uploaded to Cloudinary as authenticated assets when Cloudinary credentials are configured. PDF download links are issued only through the admin-protected API and expire after one minute. Local development may use `UPLOADS_DIR` when Cloudinary is not configured; production requires Cloudinary so files survive Render redeploys.
 
 ### Approving drivers (optional)
 Set `REQUIRE_APPROVAL=true`. New drivers can't go online until approved:
@@ -163,7 +163,7 @@ curl -H "x-admin-key: YOUR_ADMIN_KEY" http://localhost:4000/api/admin/files/<fil
 
 The Node.js server also serves the web app, so there is no separate frontend build. The included Compose setup runs the app and PostgreSQL as separate services. A `Dockerfile`, `docker-compose.yml`, `.dockerignore` and `Procfile` are included at the project root.
 
-**PostgreSQL data and driver-document uploads must persist across restarts/redeploys.** Configure `DATABASE_URL` to use a persistent PostgreSQL service and mount persistent storage at `UPLOADS_DIR` (default `server/data/uploads`). Existing SQLite data is not automatically imported.
+Configure `DATABASE_URL` to use persistent PostgreSQL. Cloudinary stores production driver photos and PDFs; `UPLOADS_DIR` is temporary staging for uploads. Existing SQLite data is not automatically imported.
 
 A health check is available at `GET /api/health` for any platform that wants one.
 
@@ -174,7 +174,7 @@ docker compose up --build -d
 Edit the app `environment:` block in `docker-compose.yml` first (or use `env_file: .env`). Compose starts PostgreSQL and waits for it to become healthy before starting the app. This works identically on a plain VPS with Docker installed.
 
 ### Render / Railway / Fly.io
-Connect the repository and set the variables from `server/.env.example` in the platform dashboard. The root `render.yaml` lists the Render settings, including M-Pesa, Resend, SMTP fallback, and push keys; values marked `sync: false` must be entered as secrets/settings in Render. Set `DATABASE_URL` to the Neon connection string and `PGSSL=true`. Render supplies `RENDER_EXTERNAL_URL`, which is used for the M-Pesa callback when `APP_BASE_URL` is blank. Enter the VAPID pair, Resend API key, and verified `MAIL_FROM` to enable those providers. Attach persistent storage for driver documents (the included blueprint currently uses `/tmp/uploads`, which is temporary). Expose port `4000`.
+Connect the repository and set the variables from `server/.env.example` in the platform dashboard. The root `render.yaml` lists the Render settings, including Cloudinary, M-Pesa, Resend, SMTP fallback, and push keys; values marked `sync: false` must be entered as secrets/settings in Render. Set `DATABASE_URL` to the Neon connection string and `PGSSL=true`. Render supplies `RENDER_EXTERNAL_URL`, which is used for the M-Pesa callback when `APP_BASE_URL` is blank. Enter Cloudinary credentials to persist private truck photos and driver PDFs, and enter the VAPID pair, Resend API key, and verified `MAIL_FROM` to enable those providers. `UPLOADS_DIR=/tmp/uploads` is only temporary upload staging. Expose port `4000`.
 
 ### Heroku (or any buildpack-based platform)
 The included `Procfile` (`web: node server/server.js`) is enough — push the repo, set the config vars, and add Node.js as the buildpack. Configure `DATABASE_URL` for managed PostgreSQL and persistent storage for `UPLOADS_DIR`.

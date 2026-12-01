@@ -25,6 +25,12 @@ services:
         sync: false
       - key: UPLOADS_DIR
         value: /tmp/uploads
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
       - key: ROUTING_URL
         value: https://router.project-osrm.org
       - key: REQUIRE_APPROVAL

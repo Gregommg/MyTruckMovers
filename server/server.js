@@ -16,6 +16,7 @@ const { getRoute } = require('./route');
 const mpesa = require('./mpesa');
 const paymentValidation = require('./payment-validation');
 const notifications = require('./notifications');
+const fileStorage = require('./file-storage');
 const { sendMail } = require('./mailer');
 const crypto2 = require('crypto');
 
@@ -176,7 +177,7 @@ const cleanup = (files) => Object.values(files || {}).flat().forEach((f) => fs.u
 
 app.post('/api/register',
   (req, res, next) => docs(req, res, (err) => (err ? bad(res, err.message) : next())),
-  async (req, res) => {
+  async (req, res, next) => {
     const { name, email, phone, password, role, truckReg, truckType } = req.body;
     const fail = (m) => { cleanup(req.files); return bad(res, m); };
     if (!name || name.trim().length < 2) return fail('Enter your full name');
@@ -197,17 +198,40 @@ app.post('/api/register',
     } else cleanup(req.files);
 
     const hash = bcrypt.hashSync(password, 10);
-    const id = await db.transaction(async (tx) => {
-      const { lastInsertRowid: id } = await tx.prepare('INSERT INTO users(name,email,phone,password_hash,role) VALUES(?,?,?,?,?)')
-        .run(name.trim(), email.toLowerCase(), phone.replace(/[\s-]/g, ''), hash, role);
+    const storedAssets = [];
+    let committed = false;
+    try {
       if (role === 'driver') {
-        await tx.prepare('INSERT INTO drivers(user_id,truck_reg,truck_type,id_pdf,passport_pdf,truck_photo,verified) VALUES(?,?,?,?,?,?,?)')
-          .run(id, truckReg.trim().toUpperCase(), truckType, f.idPdf, f.passportPdf, f.truckPhoto, REQUIRE_APPROVAL ? 0 : 1);
+        for (const [field, resourceType] of [['idPdf', 'raw'], ['passportPdf', 'raw'], ['truckPhoto', 'image']]) {
+          f[field] = await fileStorage.storeUpload(req.files[field][0], resourceType);
+          if (fileStorage.parseReference(f[field])) storedAssets.push(f[field]);
+        }
       }
-      return id;
-    });
-    const user = await db.prepare('SELECT * FROM users WHERE id=?').get(id);
-    res.json({ token: sign(user), user: publicUser(user) });
+      const id = await db.transaction(async (tx) => {
+        const { lastInsertRowid: id } = await tx.prepare('INSERT INTO users(name,email,phone,password_hash,role) VALUES(?,?,?,?,?)')
+          .run(name.trim(), email.toLowerCase(), phone.replace(/[\s-]/g, ''), hash, role);
+        if (role === 'driver') {
+          await tx.prepare('INSERT INTO drivers(user_id,truck_reg,truck_type,id_pdf,passport_pdf,truck_photo,verified) VALUES(?,?,?,?,?,?,?)')
+            .run(id, truckReg.trim().toUpperCase(), truckType, f.idPdf, f.passportPdf, f.truckPhoto, REQUIRE_APPROVAL ? 0 : 1);
+        }
+        return id;
+      });
+      committed = true;
+      const user = await db.prepare('SELECT * FROM users WHERE id=?').get(id);
+      res.json({ token: sign(user), user: publicUser(user) });
+    } catch (error) {
+      cleanup(req.files);
+      if (!committed) {
+        await Promise.all(storedAssets.map((asset) =>
+          fileStorage.deleteAsset(asset).catch((cleanupError) => {
+            console.error('Cloudinary cleanup failed after registration error:', cleanupError.message);
+          })));
+      }
+      if (error.code === 'CLOUDINARY_NOT_CONFIGURED') {
+        return bad(res, 'Driver file storage is not configured. Contact support.', 503);
+      }
+      next(error);
+    }
   });
 
 app.post('/api/login', async (req, res) => {
@@ -616,7 +640,13 @@ app.post('/api/admin/drivers/:id/approve', admin, async (req, res) => {
   await db.prepare('UPDATE drivers SET verified=1 WHERE user_id=?').run(req.params.id);
   res.json({ ok: true });
 });
-app.get('/api/admin/files/:name', admin, (req, res) => res.sendFile(path.join(UPLOADS, path.basename(req.params.name))));
+app.get('/api/admin/files/:name', admin, (req, res, next) => {
+  const remoteUrl = fileStorage.downloadUrl(req.params.name);
+  if (remoteUrl) return res.redirect(remoteUrl);
+  res.sendFile(path.join(UPLOADS, path.basename(req.params.name)), (error) => {
+    if (error) next(error);
+  });
+});
 
 /* ------------------------------- realtime ------------------------------- */
 io.use(async (socket, next) => {
