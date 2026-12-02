@@ -25,8 +25,8 @@ function prepare(client, sql) {
       return result.rows;
     },
     async run(...params) {
-      const insert = /^\s*INSERT\b/i.test(statement);
-      const result = await client.query(insert ? `${statement} RETURNING id` : statement, params);
+      const returnsId = /^\s*INSERT\s+INTO\s+(users|requests|offers|push_subscriptions)\b/i.test(statement);
+      const result = await client.query(returnsId ? `${statement} RETURNING id` : statement, params);
       return { changes: result.rowCount, lastInsertRowid: result.rows[0]?.id };
     },
   };
@@ -101,8 +101,19 @@ const db = {
         mpesa_checkout_id TEXT,
         mpesa_merchant_id TEXT,
         mpesa_phone TEXT,
+        commission_percent DOUBLE PRECISION DEFAULT 0,
+        commission_amount INTEGER DEFAULT 0,
+        driver_amount INTEGER DEFAULT 0,
+        settlement_status TEXT DEFAULT 'unpaid',
+        settled_at TIMESTAMPTZ,
+        settlement_reference TEXT,
         paid_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS platform_settings (
+        setting_key TEXT PRIMARY KEY,
+        setting_value TEXT NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS offers (
@@ -131,7 +142,18 @@ const db = {
       ALTER TABLE requests ADD COLUMN IF NOT EXISTS mpesa_checkout_id TEXT;
       ALTER TABLE requests ADD COLUMN IF NOT EXISTS mpesa_merchant_id TEXT;
       ALTER TABLE requests ADD COLUMN IF NOT EXISTS mpesa_phone TEXT;
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS commission_percent DOUBLE PRECISION DEFAULT 0;
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS commission_amount INTEGER DEFAULT 0;
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS driver_amount INTEGER DEFAULT 0;
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS settlement_status TEXT DEFAULT 'unpaid';
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS settled_at TIMESTAMPTZ;
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS settlement_reference TEXT;
       ALTER TABLE requests ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
+      UPDATE requests SET driver_amount=price
+        WHERE driver_amount=0 AND commission_amount=0 AND commission_percent=0 AND price>0;
+      UPDATE requests SET settlement_status=CASE
+        WHEN status='completed' THEN 'payable' ELSE 'held' END
+        WHERE payment_status='paid' AND settlement_status='unpaid';
     `);
   },
 };

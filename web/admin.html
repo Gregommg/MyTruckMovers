@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#14281f">
+  <title>MyTruckMovers Admin</title>
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <main>
+    <header class="topbar">
+      <a href="/" class="brand">MyTruckMovers <span>CONTROL CENTER</span></a>
+      <div id="topActions" class="top-actions hidden">
+        <span id="lastUpdated" class="muted"></span>
+        <button id="refresh" class="button secondary" type="button">Refresh</button>
+        <button id="logout" class="button secondary" type="button">Lock</button>
+      </div>
+    </header>
+
+    <section id="loginPanel" class="card login">
+      <div class="eyebrow">PLATFORM ADMINISTRATION</div>
+      <h1>Sign in to your dashboard</h1>
+      <p>Use the <code>ADMIN_KEY</code> configured in your Render environment. The key is not saved in browser storage.</p>
+      <form id="loginForm">
+        <label for="adminKey">Admin key</label>
+        <input id="adminKey" type="password" autocomplete="current-password" required>
+        <button id="loginButton" class="button" type="submit">Open dashboard</button>
+      </form>
+      <p id="loginError" class="error" role="alert"></p>
+    </section>
+
+    <section id="dashboard" class="hidden">
+      <p id="dashboardMessage" class="message" aria-live="polite"></p>
+      <nav class="tabs" aria-label="Admin dashboard sections">
+        <button class="tab active" type="button" data-tab="overview">Overview</button>
+        <button class="tab" type="button" data-tab="drivers">Drivers</button>
+        <button class="tab" type="button" data-tab="trips">Trips &amp; payments</button>
+        <button class="tab" type="button" data-tab="accounts">Accounts</button>
+        <button class="tab" type="button" data-tab="finance">Pricing &amp; payouts</button>
+      </nav>
+
+      <section id="panel-overview" class="panel">
+        <div class="section-heading">
+          <div><div class="eyebrow">AT A GLANCE</div><h1>System overview</h1></div>
+        </div>
+        <div class="stats">
+          <article class="card stat"><span>Customers</span><strong id="customerTotal">0</strong></article>
+          <article class="card stat"><span>Drivers</span><strong id="driverTotal">0</strong></article>
+          <article class="card stat warning"><span>Drivers to review</span><strong id="pendingTotal">0</strong></article>
+          <article class="card stat"><span>Active trips</span><strong id="activeTotal">0</strong></article>
+          <article class="card stat"><span>Customer payments collected</span><strong id="collectedTotal">KES 0</strong></article>
+          <article class="card stat positive"><span>Commission earned</span><strong id="commissionTotal">KES 0</strong></article>
+          <article class="card stat warning"><span>Driver payments due</span><strong id="payableTotal">KES 0</strong></article>
+          <article class="card stat"><span>Paid trips</span><strong id="paidTripsTotal">0</strong></article>
+        </div>
+        <article class="card callout">
+          <h2>How payouts work</h2>
+          <p>Customer payments are collected by your configured payment provider into its merchant account. The platform commission is calculated from each trip's saved rate. Driver transfers are manual; record the bank or M-Pesa reference under <strong>Pricing &amp; payouts</strong> after delivery.</p>
+        </article>
+      </section>
+
+      <section id="panel-drivers" class="panel hidden">
+        <div class="section-heading">
+          <div><div class="eyebrow">ONBOARDING</div><h1>Driver applications</h1></div>
+          <input class="table-filter" type="search" placeholder="Search drivers" data-filter="driversTable">
+        </div>
+        <article class="card table-card">
+          <div class="table-wrap">
+            <table id="driversTable">
+              <thead><tr><th>Driver</th><th>Truck</th><th>Availability</th><th>Documents</th><th>Verification</th></tr></thead>
+              <tbody id="drivers"></tbody>
+            </table>
+          </div>
+          <p id="driversMessage" class="message" aria-live="polite"></p>
+        </article>
+      </section>
+
+      <section id="panel-trips" class="panel hidden">
+        <div class="section-heading">
+          <div><div class="eyebrow">OPERATIONS</div><h1>Trips &amp; payments</h1></div>
+          <input class="table-filter" type="search" placeholder="Search trips" data-filter="tripsTable">
+        </div>
+        <article class="card table-card">
+          <div class="table-wrap">
+            <table id="tripsTable">
+              <thead><tr><th>Trip</th><th>Customer</th><th>Driver</th><th>Route</th><th>Trip status</th><th>Payment</th><th>Split</th></tr></thead>
+              <tbody id="trips"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <section id="panel-accounts" class="panel hidden">
+        <div class="section-heading">
+          <div><div class="eyebrow">PLATFORM USERS</div><h1>Customer &amp; driver accounts</h1></div>
+          <input class="table-filter" type="search" placeholder="Search accounts" data-filter="accountsTable">
+        </div>
+        <article class="card table-card">
+          <div class="table-wrap">
+            <table id="accountsTable">
+              <thead><tr><th>Account</th><th>Role</th><th>Email</th><th>Phone</th><th>Joined</th></tr></thead>
+              <tbody id="accounts"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <section id="panel-finance" class="panel hidden">
+        <div class="section-heading"><div><div class="eyebrow">REVENUE CONTROLS</div><h1>Pricing &amp; payouts</h1></div></div>
+        <article class="card">
+          <h2>Trip commission</h2>
+          <label for="commissionPercent">Commission deducted from each new trip</label>
+          <div class="inline"><input id="commissionPercent" type="number" min="0" max="100" step="0.1"><span>%</span></div>
+          <p class="note">The rate is snapshotted when a trip is created. Existing trips keep their original price and commission.</p>
+        </article>
+        <article class="card">
+          <h2>Truck pricing</h2>
+          <p class="note">Prices are in KES. A trip estimate uses the base fare plus the per-kilometre rate.</p>
+          <div id="prices" class="prices"></div>
+          <button id="saveSettings" class="button" type="button">Save pricing and commission</button>
+          <p id="settingsMessage" class="message" aria-live="polite"></p>
+        </article>
+        <article class="card">
+          <h2>Paid trips &amp; driver settlements</h2>
+          <p class="note">Only paid and delivered trips can be marked settled. Record the payout receipt/reference after transferring the driver's share.</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Trip</th><th>Driver</th><th>Trip status</th><th>Collection</th><th>Commission</th><th>Driver due</th><th>Settlement</th></tr></thead>
+              <tbody id="settlements"></tbody>
+            </table>
+          </div>
+          <p id="settlementMessage" class="message" aria-live="polite"></p>
+        </article>
+      </section>
+    </section>
+  </main>
+  <script src="admin.js"></script>
+</body>
+</html>

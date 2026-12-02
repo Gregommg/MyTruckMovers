@@ -26,6 +26,7 @@ const NEARBY_KM = +process.env.NEARBY_KM || 10;
 const RETRY_MS = (+process.env.RETRY_MINUTES || 10) * 60 * 1000;
 const MAX_RETRIES = +process.env.MAX_RETRIES || 5;
 const REQUIRE_APPROVAL = process.env.REQUIRE_APPROVAL === 'true';
+const DEFAULT_COMMISSION_PERCENT = 10;
 // Private (never served statically). Configurable so it can point at a mounted
 // persistent volume in production.
 const UPLOADS = process.env.UPLOADS_DIR || path.join(__dirname, 'data', 'uploads');
@@ -69,6 +70,34 @@ async function driverInfo(id) {
     FROM users u JOIN drivers d ON d.user_id=u.id WHERE u.id=?`).get(id);
 }
 
+async function getSetting(key) {
+  const row = await db.prepare('SELECT setting_value FROM platform_settings WHERE setting_key=?').get(key);
+  return row ? row.setting_value : null;
+}
+
+async function getTruckTypes() {
+  const raw = await getSetting('truck_pricing');
+  if (!raw) return TRUCK_TYPES;
+  const saved = JSON.parse(raw);
+  return TRUCK_TYPES.map((truck) => {
+    const price = saved[truck.id] || {};
+    return { ...truck, base: Number(price.base), perKm: Number(price.perKm) };
+  });
+}
+
+async function getCommissionPercent() {
+  const raw = await getSetting('commission_percent');
+  return raw == null ? DEFAULT_COMMISSION_PERCENT : Number(raw);
+}
+
+async function ensurePlatformSettings() {
+  const pricing = Object.fromEntries(TRUCK_TYPES.map(({ id, base, perKm }) => [id, { base, perKm }]));
+  await db.prepare(`INSERT INTO platform_settings(setting_key,setting_value) VALUES(?,?)
+    ON CONFLICT (setting_key) DO NOTHING`).run('truck_pricing', JSON.stringify(pricing));
+  await db.prepare(`INSERT INTO platform_settings(setting_key,setting_value) VALUES(?,?)
+    ON CONFLICT (setting_key) DO NOTHING`).run('commission_percent', String(DEFAULT_COMMISSION_PERCENT));
+}
+
 // What each side may see. Name + phone are revealed only after acceptance.
 async function view(r, role) {
   const out = { ...r };
@@ -76,9 +105,22 @@ async function view(r, role) {
   const revealed = ['accepted', 'picked_up', 'completed'].includes(r.status);
   if (role === 'user') {
     delete out.driver_id;
+    delete out.commission_percent;
+    delete out.commission_amount;
+    delete out.driver_amount;
+    delete out.settlement_status;
+    delete out.settled_at;
+    delete out.settlement_reference;
     if (revealed && r.driver_id) out.driver = await driverInfo(r.driver_id);
   } else {
     delete out.user_id;
+    delete out.commission_percent;
+    delete out.commission_amount;
+    delete out.settlement_status;
+    delete out.settled_at;
+    delete out.settlement_reference;
+    out.customer_price = Number(r.price);
+    out.price = Number(r.driver_amount);
     if (revealed) out.user = await db.prepare('SELECT name, phone FROM users WHERE id=?').get(r.user_id);
   }
   return out;
@@ -250,8 +292,8 @@ app.get('/api/me', auth(), async (req, res) => {
   res.json(out);
 });
 
-app.get('/api/config', (req, res) => res.json({
-  truckTypes: TRUCK_TYPES,
+app.get('/api/config', async (req, res) => res.json({
+  truckTypes: await getTruckTypes(),
   nearbyKm: NEARBY_KM,
   retryMinutes: RETRY_MS / 60000,
   mpesaEnabled: mpesa.configured(),
@@ -344,10 +386,11 @@ app.post('/api/auth/reset-password', async (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/quote', auth(), (req, res) => {
+app.post('/api/quote', auth(), async (req, res) => {
   const { truckType, pickup, dest } = req.body;
-  if (!TRUCK_TYPES.find((t) => t.id === truckType) || !isPt(pickup) || !isPt(dest)) return bad(res, 'Invalid quote request');
-  res.json(quote(truckType, pickup.lat, pickup.lng, dest.lat, dest.lng));
+  const truckTypes = await getTruckTypes();
+  if (!truckTypes.find((t) => t.id === truckType) || !isPt(pickup) || !isPt(dest)) return bad(res, 'Invalid quote request');
+  res.json(quote(truckType, pickup.lat, pickup.lng, dest.lat, dest.lng, truckTypes));
 });
 
 // Driving route + time remaining between two points (used by both apps)
@@ -371,17 +414,21 @@ app.get('/api/trucks/nearby', auth(), async (req, res) => {
 
 app.post('/api/requests', auth('user'), async (req, res) => {
   const { truckType, item, pickup, dest } = req.body;
-  if (!TRUCK_TYPES.find((t) => t.id === truckType)) return bad(res, 'Choose a truck type');
+  const truckTypes = await getTruckTypes();
+  if (!truckTypes.find((t) => t.id === truckType)) return bad(res, 'Choose a truck type');
   if (!isPt(pickup)) return bad(res, 'Set the pickup location');
   if (!isPt(dest)) return bad(res, 'Pin the destination on the map');
   if (await db.prepare(`SELECT 1 FROM requests WHERE user_id=? AND status IN ${ACTIVE}`).get(req.user.id))
     return bad(res, 'You already have an active request', 409);
-  const q = quote(truckType, pickup.lat, pickup.lng, dest.lat, dest.lng);
+  const q = quote(truckType, pickup.lat, pickup.lng, dest.lat, dest.lng, truckTypes);
+  const commissionPercent = await getCommissionPercent();
+  const commissionAmount = Math.round(q.price * commissionPercent / 100);
+  const driverAmount = q.price - commissionAmount;
   const { lastInsertRowid } = await db.prepare(`INSERT INTO requests
-    (user_id,truck_type,item,pickup_lat,pickup_lng,pickup_addr,dest_lat,dest_lng,dest_addr,distance_km,price,expires_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(req.user.id, truckType, (item || '').slice(0, 300),
+    (user_id,truck_type,item,pickup_lat,pickup_lng,pickup_addr,dest_lat,dest_lng,dest_addr,distance_km,price,expires_at,commission_percent,commission_amount,driver_amount)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(req.user.id, truckType, (item || '').slice(0, 300),
     pickup.lat, pickup.lng, (pickup.addr || '').slice(0, 200), dest.lat, dest.lng, (dest.addr || '').slice(0, 200),
-    q.distanceKm, q.price, Date.now() + RETRY_MS);
+    q.distanceKm, q.price, Date.now() + RETRY_MS, commissionPercent, commissionAmount, driverAmount);
   const r = await getReq(lastInsertRowid);
   await broadcastNew(r);
   res.json({ request: await view(r, 'user'), offers: [] });
@@ -459,7 +506,8 @@ app.post('/api/requests/:id/pay/check', auth('user'), async (req, res) => {
     if (!matches) {
       console.warn('M-Pesa status query returned mismatched checkout identifiers.');
     } else if (j.ResultCode != null && Number(j.ResultCode) === 0) {
-      transition = await db.prepare(`UPDATE requests SET payment_status='paid', mpesa_receipt=?, paid_at=datetime('now')
+      transition = await db.prepare(`UPDATE requests SET payment_status='paid', mpesa_receipt=?, paid_at=datetime('now'),
+        settlement_status=CASE WHEN status='completed' THEN 'payable' ELSE 'held' END
         WHERE id=? AND payment_status='pending' AND mpesa_checkout_id=? AND mpesa_merchant_id=?`)
         .run(typeof j.MpesaReceiptNumber === 'string' ? j.MpesaReceiptNumber : null, r.id, r.mpesa_checkout_id, r.mpesa_merchant_id);
     } else if (j.ResultCode != null) {
@@ -500,7 +548,8 @@ app.post('/api/payments/callback/:secret', async (req, res) => {
     if (!payment.valid) {
       console.warn(payment.reason);
     } else if (payment.status === 'paid') {
-      transition = await db.prepare(`UPDATE requests SET payment_status='paid', mpesa_receipt=?, paid_at=datetime('now')
+      transition = await db.prepare(`UPDATE requests SET payment_status='paid', mpesa_receipt=?, paid_at=datetime('now'),
+        settlement_status=CASE WHEN status='completed' THEN 'payable' ELSE 'held' END
         WHERE id=? AND payment_status='pending' AND mpesa_checkout_id=? AND mpesa_merchant_id=?`)
         .run(payment.receipt, r.id, r.mpesa_checkout_id, r.mpesa_merchant_id);
     } else {
@@ -628,17 +677,152 @@ function step(from, to, after) {
 }
 app.post('/api/requests/:id/pickup', auth('driver'), step('accepted', 'picked_up'));
 app.post('/api/requests/:id/complete', auth('driver'),
-  step('picked_up', 'completed', (r) => db.prepare("UPDATE drivers SET availability='empty' WHERE user_id=?").run(r.driver_id)));
+  step('picked_up', 'completed', async (r) => {
+    await db.prepare("UPDATE drivers SET availability='empty' WHERE user_id=?").run(r.driver_id);
+    await db.prepare(`UPDATE requests SET settlement_status=CASE
+      WHEN payment_status='paid' THEN 'payable' ELSE 'unpaid' END WHERE id=?`).run(r.id);
+  }));
 
 /* -------------------------------- admin -------------------------------- */
+const ADMIN_SESSION_TTL = 8 * 60 * 60 * 1000;
+const adminCookie = 'admin_session';
+function safeAdminKey(candidate) {
+  const expected = Buffer.from(process.env.ADMIN_KEY || '');
+  const received = Buffer.from(candidate || '');
+  return expected.length > 0 && expected.length === received.length && crypto2.timingSafeEqual(expected, received);
+}
+function validAdminSession(req) {
+  const cookie = (req.headers.cookie || '').split(';').map((part) => part.trim())
+    .find((part) => part.startsWith(`${adminCookie}=`));
+  if (!cookie) return false;
+  const [timestampText, signature] = cookie.slice(adminCookie.length + 1).split('.');
+  const timestamp = Number(timestampText);
+  if (!Number.isSafeInteger(timestamp) || Date.now() - timestamp < 0 || Date.now() - timestamp > ADMIN_SESSION_TTL) return false;
+  const expected = crypto2.createHmac('sha256', process.env.ADMIN_KEY || '').update(timestampText).digest('hex');
+  const expectedBytes = Buffer.from(expected);
+  const signatureBytes = Buffer.from(signature || '');
+  return expectedBytes.length === signatureBytes.length && crypto2.timingSafeEqual(expectedBytes, signatureBytes);
+}
+app.post('/api/admin/session', (req, res) => {
+  if (!safeAdminKey(req.body && req.body.key)) return bad(res, 'Unauthorized', 401);
+  const timestamp = String(Date.now());
+  const signature = crypto2.createHmac('sha256', process.env.ADMIN_KEY).update(timestamp).digest('hex');
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${adminCookie}=${timestamp}.${signature}; Max-Age=${ADMIN_SESSION_TTL / 1000}; HttpOnly; SameSite=Strict; Path=/${secure}`);
+  res.json({ ok: true });
+});
+app.delete('/api/admin/session', (req, res) => {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${adminCookie}=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/${secure}`);
+  res.json({ ok: true });
+});
 const admin = (req, res, next) =>
-  process.env.ADMIN_KEY && req.get('x-admin-key') === process.env.ADMIN_KEY ? next() : bad(res, 'Unauthorized', 401);
+  safeAdminKey(req.get('x-admin-key')) || validAdminSession(req) ? next() : bad(res, 'Unauthorized', 401);
+app.get('/api/admin/session', admin, (req, res) => res.json({ ok: true }));
+app.get('/api/admin/overview', admin, async (req, res) => {
+  const [accounts, trips, finances] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) AS users,
+      SUM(CASE WHEN role='user' THEN 1 ELSE 0 END) AS customers,
+      SUM(CASE WHEN role='driver' THEN 1 ELSE 0 END) AS drivers FROM users`).get(),
+    db.prepare(`SELECT
+      SUM(CASE WHEN status IN ('pending','accepted','picked_up') THEN 1 ELSE 0 END) AS active_trips,
+      SUM(CASE WHEN payment_status='paid' THEN 1 ELSE 0 END) AS paid_trips FROM requests`).get(),
+    db.prepare(`SELECT
+      COALESCE(SUM(CASE WHEN payment_status='paid' THEN price ELSE 0 END),0) AS collected,
+      COALESCE(SUM(CASE WHEN payment_status='paid' AND status='completed' THEN commission_amount ELSE 0 END),0) AS commission,
+      COALESCE(SUM(CASE WHEN payment_status='paid' AND status='completed' AND settlement_status='payable' THEN driver_amount ELSE 0 END),0) AS driver_payable
+      FROM requests`).get(),
+  ]);
+  const pending = await db.prepare('SELECT COUNT(*) AS count FROM drivers WHERE verified=0').get();
+  res.json({
+    users: Number(accounts.users || 0),
+    customers: Number(accounts.customers || 0),
+    drivers: Number(accounts.drivers || 0),
+    pendingDrivers: Number(pending.count || 0),
+    activeTrips: Number(trips.active_trips || 0),
+    paidTrips: Number(trips.paid_trips || 0),
+    collected: Number(finances.collected || 0),
+    commission: Number(finances.commission || 0),
+    driverPayable: Number(finances.driver_payable || 0),
+  });
+});
+app.get('/api/admin/users', admin, async (req, res) => res.json(await db.prepare(
+  'SELECT id,name,email,phone,role,created_at FROM users ORDER BY id DESC LIMIT 200').all()));
+app.get('/api/admin/requests', admin, async (req, res) => res.json(await db.prepare(
+  `SELECT r.id,r.status,r.payment_status,r.payment_method,r.price,r.distance_km,r.truck_type,r.item,
+    r.pickup_addr,r.dest_addr,r.commission_percent,r.commission_amount,r.driver_amount,
+    r.settlement_status,r.created_at,u.name AS customer_name,u.phone AS customer_phone,
+    d.name AS driver_name,d.phone AS driver_phone
+   FROM requests r JOIN users u ON u.id=r.user_id LEFT JOIN users d ON d.id=r.driver_id
+   ORDER BY r.id DESC LIMIT 200`).all()));
+app.get('/api/admin/settings', admin, async (req, res) => {
+  res.json({ commissionPercent: await getCommissionPercent(), truckTypes: await getTruckTypes() });
+});
+app.put('/api/admin/settings', admin, async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const commissionPercent = Number(body.commissionPercent);
+  const incoming = body.truckTypes;
+  if (!Number.isFinite(commissionPercent) || commissionPercent < 0 || commissionPercent > 100) {
+    return bad(res, 'Commission must be between 0 and 100 percent');
+  }
+  if (!Array.isArray(incoming) || incoming.length !== TRUCK_TYPES.length) {
+    return bad(res, 'Include prices for each truck type');
+  }
+  const pricing = {};
+  for (const truck of TRUCK_TYPES) {
+    const updated = incoming.find((item) => item && item.id === truck.id);
+    if (!updated || !Number.isInteger(Number(updated.base)) || Number(updated.base) < 0 ||
+        !Number.isInteger(Number(updated.perKm)) || Number(updated.perKm) < 1) {
+      return bad(res, `Enter valid base and per-km prices for ${truck.label}`);
+    }
+    pricing[truck.id] = { base: Number(updated.base), perKm: Number(updated.perKm) };
+  }
+  await db.transaction(async (tx) => {
+    await tx.prepare(`INSERT INTO platform_settings(setting_key,setting_value) VALUES(?,?)
+      ON CONFLICT (setting_key) DO UPDATE SET setting_value=excluded.setting_value`)
+      .run('commission_percent', String(commissionPercent));
+    await tx.prepare(`INSERT INTO platform_settings(setting_key,setting_value) VALUES(?,?)
+      ON CONFLICT (setting_key) DO UPDATE SET setting_value=excluded.setting_value`)
+      .run('truck_pricing', JSON.stringify(pricing));
+  });
+  res.json({ commissionPercent, truckTypes: await getTruckTypes() });
+});
+app.get('/api/admin/settlements', admin, async (req, res) => {
+  const rows = await db.prepare(`SELECT r.id, r.status, r.payment_method, r.payment_status, r.price,
+    r.commission_percent, r.commission_amount, r.driver_amount, r.settlement_status,
+    r.settled_at, r.settlement_reference, r.created_at, u.name AS driver_name, u.phone AS driver_phone
+    FROM requests r LEFT JOIN users u ON u.id=r.driver_id
+    WHERE r.payment_status='paid' ORDER BY r.id DESC LIMIT 100`).all();
+  const totals = await db.prepare(`SELECT
+    COALESCE(SUM(CASE WHEN payment_status='paid' AND status<>'completed' THEN price ELSE 0 END),0) AS held_amount,
+    COALESCE(SUM(CASE WHEN payment_status='paid' AND status='completed' AND settlement_status='payable' THEN driver_amount ELSE 0 END),0) AS driver_payable,
+    COALESCE(SUM(CASE WHEN payment_status='paid' AND status='completed' THEN commission_amount ELSE 0 END),0) AS commission_earned
+    FROM requests`).get();
+  res.json({ rows, totals });
+});
+app.post('/api/admin/settlements/:id/paid', admin, async (req, res) => {
+  const reference = String(req.body.reference || '').trim().slice(0, 100);
+  if (!reference) return bad(res, 'Enter the payout receipt or reference');
+  const result = await db.prepare(`UPDATE requests SET settlement_status='paid', settled_at=CURRENT_TIMESTAMP,
+    settlement_reference=? WHERE id=? AND status='completed' AND payment_status='paid' AND settlement_status='payable'`)
+    .run(reference, req.params.id);
+  if (!result.changes) return bad(res, 'This trip is not currently payable', 409);
+  res.json({ ok: true });
+});
 app.get('/api/admin/drivers', admin, async (req, res) => res.json(await db.prepare(
-  `SELECT u.id,u.name,u.email,u.phone,d.truck_reg,d.truck_type,d.verified,d.id_pdf,d.passport_pdf,d.truck_photo
+  `SELECT u.id,u.name,u.email,u.phone,u.created_at,d.truck_reg,d.truck_type,d.verified,d.availability,
+    d.id_pdf,d.passport_pdf,d.truck_photo
    FROM users u JOIN drivers d ON d.user_id=u.id ORDER BY u.id DESC`).all()));
 app.post('/api/admin/drivers/:id/approve', admin, async (req, res) => {
   await db.prepare('UPDATE drivers SET verified=1 WHERE user_id=?').run(req.params.id);
   res.json({ ok: true });
+});
+app.get('/api/admin/drivers/:id/truck-photo', admin, async (req, res) => {
+  const driver = await db.prepare('SELECT truck_photo FROM drivers WHERE user_id=?').get(req.params.id);
+  if (!driver) return bad(res, 'Driver not found', 404);
+  const remoteUrl = fileStorage.downloadUrl(driver.truck_photo);
+  if (remoteUrl) return res.redirect(remoteUrl);
+  return res.sendFile(path.join(UPLOADS, path.basename(driver.truck_photo)));
 });
 app.get('/api/admin/files/:name', admin, (req, res, next) => {
   const remoteUrl = fileStorage.downloadUrl(req.params.name);
@@ -686,7 +870,7 @@ setInterval(async () => {
 }, 15 * 1000);
 
 app.use((err, req, res, next) => { console.error(err); bad(res, 'Server error', 500); });
-db.init().then(() => {
+db.init().then(ensurePlatformSettings).then(() => {
   server.listen(PORT, () => console.log(`MyTruckMovers running on http://localhost:${PORT}`));
 }).catch((error) => {
   console.error('Could not connect to PostgreSQL or initialize the schema:', error);

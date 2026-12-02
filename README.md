@@ -147,10 +147,13 @@ M-Pesa: `MPESA_ENV`, `MPESA_SHORTCODE_TYPE`, `MPESA_SHORTCODE`, `MPESA_PASSKEY`,
 Email: `RESEND_API_KEY`, `MAIL_FROM`; optional SMTP fallback: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`.
 Web Push: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Native Expo Push: optional `EXPO_ACCESS_TOKEN`; the EAS project ID is stored in the mobile app configuration.
 
+### Admin dashboard
+Open `/admin.html` on the deployed service and sign in with `ADMIN_KEY` from Render's environment settings. The dashboard covers driver review and private documents, accounts, trips and payment status, truck pricing, commission, and manual driver-payout records. Commission and pricing changes apply to new requests only. Customer payments are collected by the configured provider into its merchant account; the dashboard records the split and tracks driver transfers but does not automatically move money between accounts. The admin session expires after eight hours; keep `ADMIN_KEY` private.
+
 Driver truck photos and ID/passport PDFs are uploaded to Cloudinary as authenticated assets when Cloudinary credentials are configured. PDF download links are issued only through the admin-protected API and expire after one minute. Local development may use `UPLOADS_DIR` when Cloudinary is not configured; production requires Cloudinary so files survive Render redeploys.
 
 ### Approving drivers (optional)
-Set `REQUIRE_APPROVAL=true`. New drivers can't go online until approved:
+Set `REQUIRE_APPROVAL=true`. New drivers can't go online until approved in the admin dashboard. API equivalents:
 
 ```bash
 curl -H "x-admin-key: YOUR_ADMIN_KEY" http://localhost:4000/api/admin/drivers

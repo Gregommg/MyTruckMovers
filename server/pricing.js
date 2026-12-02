@@ -15,8 +15,9 @@ function haversine(lat1, lng1, lat2, lng2) {
 }
 
 // Straight-line distance x 1.3 approximates road distance
-function quote(typeId, pLat, pLng, dLat, dLng) {
-  const t = TRUCK_TYPES.find((x) => x.id === typeId);
+function quote(typeId, pLat, pLng, dLat, dLng, truckTypes = TRUCK_TYPES) {
+  const t = truckTypes.find((x) => x.id === typeId);
+  if (!t) throw new Error('Unknown truck type');
   const km = Math.round(haversine(pLat, pLng, dLat, dLng) * 1.3 * 10) / 10;
   const price = Math.round((t.base + t.perKm * km) / 10) * 10;
   return { distanceKm: km, price, currency: 'KES' };
