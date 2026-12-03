@@ -1,4 +1,4 @@
-// Sends password-reset codes through Resend, with SMTP as a fallback.
+// Sends application emails through the configured provider (Resend by default).
 const nodemailer = require('nodemailer');
 
 let transporter = null, tried = false;
@@ -16,7 +16,15 @@ function getTransporter() {
 }
 
 async function sendMail({ to, subject, text }) {
-  if (process.env.RESEND_API_KEY) {
+  const provider = (process.env.MAIL_PROVIDER || 'resend').toLowerCase();
+  if (provider === 'resend') {
+    if (!process.env.RESEND_API_KEY) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('MAIL_PROVIDER is resend but RESEND_API_KEY is not configured.');
+      }
+      console.info(`[mail] Local development reset email for ${to}: ${text}`);
+      return { sent: false, provider: 'console' };
+    }
     if (!process.env.MAIL_FROM) throw new Error('Set MAIL_FROM to a verified sender address.');
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -42,14 +50,14 @@ async function sendMail({ to, subject, text }) {
     return { sent: true, provider: 'resend' };
   }
 
-  const t = getTransporter();
-  if (t) {
+  if (provider === 'smtp') {
+    const t = getTransporter();
+    if (!t) throw new Error('MAIL_PROVIDER is smtp but SMTP_HOST is not configured.');
     await t.sendMail({ from: process.env.MAIL_FROM || 'MyTruckMovers <no-reply@example.com>', to, subject, text });
     return { sent: true, provider: 'smtp' };
   }
-  if (process.env.NODE_ENV === 'production') throw new Error('Configure RESEND_API_KEY or SMTP_HOST to send email.');
-  console.info(`[mail] Local development reset email for ${to}: ${text}`);
-  return { sent: false, provider: 'console' };
+
+  throw new Error('MAIL_PROVIDER must be either resend or smtp.');
 }
 
 module.exports = { sendMail };

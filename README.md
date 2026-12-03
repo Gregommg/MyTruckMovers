@@ -71,7 +71,7 @@ The web app is installable as a PWA. The install prompt appears in supported bro
 
 Web Push requires HTTPS and a VAPID key pair. Generate one with `npx web-push generate-vapid-keys`, then set the same `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` in the server's environment. Set `VAPID_SUBJECT` to a contact URI such as `mailto:notifications@your-domain.com`. Do not rotate this pair unless users will re-enable browser notifications.
 
-Resend sends password-reset and trip-status emails. Verify the sender domain in Resend, then set `RESEND_API_KEY` and `MAIL_FROM` (for example `MyTruckMovers <notifications@your-domain.com>`). SMTP remains an optional fallback when no Resend API key is set. In local development only, missing mail configuration prints password-reset codes to the server console; production reports provider failures in server logs.
+Resend sends password-reset and trip-status emails by default (`MAIL_PROVIDER=resend`). Verify the sender domain in Resend, then set `RESEND_API_KEY` and `MAIL_FROM` (for example `MyTruckMovers <notifications@your-domain.com>`). SMTP credentials are ignored unless `MAIL_PROVIDER=smtp` is explicitly selected; a missing Resend key does not silently switch to SMTP.
 
 ## Paying with M-Pesa (STK Push)
 
@@ -103,7 +103,7 @@ Sandbox test phone number: `254708374149` (any PIN is accepted; Safaricom's simu
 
 - **Change password** (logged in): Home page → *Change password*. Calls `POST /api/account/change-password` with the current and new password.
 - **Forgot password** (logged out): *Forgot password?* on the login screen → enter your email → a 6-digit code is emailed → enter the code and a new password. Codes expire after 15 minutes and can only be used once.
-- To use SMTP instead of Resend, set in `server/.env`:
+- To explicitly use SMTP instead of Resend, set `MAIL_PROVIDER=smtp` and configure in `server/.env`:
   ```
   SMTP_HOST=smtp.yourprovider.com
   SMTP_PORT=587
