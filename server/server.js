@@ -309,8 +309,7 @@ app.post('/api/push-subscriptions', auth(), async (req, res) => {
   let value, key;
   if (platform === 'web') {
     if (!notifications.webPushEnabled()) return bad(res, 'Web Push is not configured on this server.', 503);
-    if (typeof subscription.endpoint !== 'string' || !subscription.endpoint.startsWith('https://') ||
-      !subscription.keys || typeof subscription.keys.p256dh !== 'string' || typeof subscription.keys.auth !== 'string') {
+    if (!notifications.validWebSubscription(subscription)) {
       return bad(res, 'Invalid browser push subscription.');
     }
     value = JSON.stringify(subscription);

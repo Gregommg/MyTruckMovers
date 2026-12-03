@@ -26,6 +26,24 @@ function webPushEnabled() {
   return !!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
 }
 
+function validWebSubscription(subscription) {
+  if (!subscription || typeof subscription.endpoint !== 'string' ||
+    !subscription.keys || typeof subscription.keys.p256dh !== 'string' || typeof subscription.keys.auth !== 'string') {
+    return false;
+  }
+  try {
+    const endpoint = new URL(subscription.endpoint);
+    const hostname = endpoint.hostname.toLowerCase();
+    const trustedHost = hostname === 'fcm.googleapis.com' ||
+      ['push.services.mozilla.com', 'push.apple.com', 'notify.windows.com']
+        .some((suffix) => hostname === suffix || hostname.endsWith(`.${suffix}`));
+    return endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password &&
+      (!endpoint.port || endpoint.port === '443') && trustedHost;
+  } catch {
+    return false;
+  }
+}
+
 async function removeSubscription(row) {
   await db.prepare('DELETE FROM push_subscriptions WHERE id=?').run(row.id);
 }
@@ -90,4 +108,4 @@ async function sendPush(userId, payload) {
     row.platform === 'web' ? sendWeb(row, payload) : sendExpo(row, payload)));
 }
 
-module.exports = { sendPush, subscriptionKey, webPushEnabled };
+module.exports = { sendPush, subscriptionKey, webPushEnabled, validWebSubscription };
