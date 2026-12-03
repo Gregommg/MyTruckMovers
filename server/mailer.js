@@ -27,7 +27,18 @@ async function sendMail({ to, subject, text }) {
       signal: AbortSignal.timeout(10000),
       body: JSON.stringify({ from: process.env.MAIL_FROM, to, subject, text }),
     });
-    if (!response.ok) throw new Error(`Resend email delivery failed (HTTP ${response.status}).`);
+    if (!response.ok) {
+      let providerCode = '';
+      try {
+        const result = await response.json();
+        if (typeof result.name === 'string' && /^[a-z0-9_-]{1,60}$/i.test(result.name)) {
+          providerCode = `, ${result.name}`;
+        }
+      } catch {
+        providerCode = '';
+      }
+      throw new Error(`Resend email delivery failed (HTTP ${response.status}${providerCode}).`);
+    }
     return { sent: true, provider: 'resend' };
   }
 

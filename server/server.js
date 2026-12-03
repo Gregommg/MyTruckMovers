@@ -368,6 +368,8 @@ app.post('/api/auth/forgot-password', async (req, res) => {
       await sendMail({ to: u.email, subject: 'Your MyTruckMovers password reset code',
         text: `Your password reset code is ${code}. It expires in 15 minutes.\n\nIf you didn't request this, you can ignore this email.` });
     } catch (error) {
+      await db.prepare('UPDATE users SET reset_code_hash=NULL, reset_expires=NULL WHERE id=?').run(u.id);
+      forgotThrottle.delete(email);
       console.error('Password-reset email delivery failed:', error.message);
     }
   }
