@@ -148,7 +148,12 @@ Email: `RESEND_API_KEY`, `MAIL_FROM`; optional SMTP fallback: `SMTP_HOST`, `SMTP
 Web Push: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Native Expo Push: optional `EXPO_ACCESS_TOKEN`; the EAS project ID is stored in the mobile app configuration.
 
 ### Admin dashboard
-Open `/admin.html` on the deployed service and sign in with `ADMIN_KEY` from Render's environment settings. The dashboard covers driver review and private documents, accounts, trips and payment status, truck pricing, commission, and manual driver-payout records. Commission and pricing changes apply to new requests only. Customer payments are collected by the configured provider into its merchant account; the dashboard records the split and tracks driver transfers but does not automatically move money between accounts. The admin session expires after eight hours; keep `ADMIN_KEY` private.
+Open `/admin.html` on the deployed service and sign in with `ADMIN_KEY` from Render's environment settings. The dashboard covers driver review and private documents, accounts, trips and payment status, truck pricing, commission, and automatic driver-payout tracking. Commission and pricing changes apply to new requests only. Customer payments are collected by the configured provider into its merchant account; the server sends the driver share through Daraja B2C after delivery. The admin session expires after eight hours; keep `ADMIN_KEY` private.
+
+### Automatic driver payouts
+Driver payouts use Safaricom Daraja B2C. Set `MPESA_B2C_INITIATOR_NAME`, `MPESA_B2C_SECURITY_CREDENTIAL`, `MPESA_B2C_SHORTCODE`, and a random `MPESA_B2C_CALLBACK_SECRET` (at least 32 characters) in Render. The B2C product must be enabled for the Daraja app, and the sender shortcode must be funded and approved for production disbursements. These are private settings; never put the security credential or consumer secret in source control.
+
+After both customer payment is verified (M-Pesa or PesaPal) and the driver marks the trip delivered, the server sends the snapshotted driver share to the driver's registered phone using B2C. The commission remains with the platform's collection merchant account; the B2C shortcode must separately have funds available for the transfer. Callback URLs are generated from `APP_BASE_URL` and `MPESA_B2C_CALLBACK_SECRET`. An ambiguous provider timeout is marked for reconciliation rather than retried automatically, to avoid duplicate transfers. Pre-existing trips are not auto-paid on deployment; review them in the dashboard before manually initiating any payout.
 
 Driver truck photos and ID/passport PDFs are uploaded to Cloudinary as authenticated assets when Cloudinary credentials are configured. PDF download links are issued only through the admin-protected API and expire after one minute. Local development may use `UPLOADS_DIR` when Cloudinary is not configured; production requires Cloudinary so files survive Render redeploys.
 
@@ -197,3 +202,9 @@ Put Nginx or Caddy in front for HTTPS (required for GPS in the browser and for t
 - Mobile location updates work while the app is open. Background tracking needs `expo-task-manager` and a dev build.
 - Web maps use free OpenStreetMap tiles and Nominatim search; for heavy traffic use a paid provider.
 # MyTruckMovers
+
+
+Set-Location 'C:\Users\HP\OneDrive\Desktop\mytruckmovers'
+git add <files-to-commit>
+git commit -m "Describe your changes"
+git push origin main

@@ -65,6 +65,7 @@ td a { display: inline-block; margin: 0 8px 5px 0; color: #1e7040; font-weight: 
 .document-links { min-width: 150px; }
 .badge { display: inline-block; padding: 4px 7px; border-radius: 999px; background: #edf1ee; color: #526358; font-size: 10px; font-weight: 750; text-transform: capitalize; }
 .badge.good { background: #e4f4e9; color: #207346; }
+.badge.warning-badge { background: #fff1d9; color: #925b0d; }
 .approve-button, .settle-button { padding: 7px 9px; font-size: 11px; }
 .message { min-height: 18px; font-size: 12px; }
 .empty { padding: 24px; color: #75847a; text-align: center; }

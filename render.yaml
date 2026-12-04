@@ -83,3 +83,11 @@ services:
         sync: false
       - key: MPESA_CALLBACK_SECRET
         sync: false
+      - key: MPESA_B2C_INITIATOR_NAME
+        sync: false
+      - key: MPESA_B2C_SECURITY_CREDENTIAL
+        sync: false
+      - key: MPESA_B2C_SHORTCODE
+        sync: false
+      - key: MPESA_B2C_CALLBACK_SECRET
+        generateValue: true

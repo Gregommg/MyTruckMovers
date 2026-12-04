@@ -107,6 +107,14 @@ const db = {
         settlement_status TEXT DEFAULT 'unpaid',
         settled_at TIMESTAMPTZ,
         settlement_reference TEXT,
+        driver_payout_status TEXT DEFAULT 'not_due',
+        driver_payout_phone TEXT,
+        driver_payout_conversation_id TEXT,
+        driver_payout_originator_conversation_id TEXT,
+        driver_payout_receipt TEXT,
+        driver_payout_failure TEXT,
+        driver_payout_requested_at TIMESTAMPTZ,
+        driver_payout_completed_at TIMESTAMPTZ,
         paid_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
       );
@@ -148,12 +156,25 @@ const db = {
       ALTER TABLE requests ADD COLUMN IF NOT EXISTS settlement_status TEXT DEFAULT 'unpaid';
       ALTER TABLE requests ADD COLUMN IF NOT EXISTS settled_at TIMESTAMPTZ;
       ALTER TABLE requests ADD COLUMN IF NOT EXISTS settlement_reference TEXT;
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS driver_payout_status TEXT DEFAULT 'legacy';
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS driver_payout_phone TEXT;
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS driver_payout_conversation_id TEXT;
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS driver_payout_originator_conversation_id TEXT;
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS driver_payout_receipt TEXT;
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS driver_payout_failure TEXT;
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS driver_payout_requested_at TIMESTAMPTZ;
+      ALTER TABLE requests ADD COLUMN IF NOT EXISTS driver_payout_completed_at TIMESTAMPTZ;
+      ALTER TABLE requests ALTER COLUMN driver_payout_status SET DEFAULT 'not_due';
       ALTER TABLE requests ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
+      CREATE INDEX IF NOT EXISTS requests_driver_payout_conversation_idx
+        ON requests(driver_payout_conversation_id);
       UPDATE requests SET driver_amount=price
         WHERE driver_amount=0 AND commission_amount=0 AND commission_percent=0 AND price>0;
       UPDATE requests SET settlement_status=CASE
         WHEN status='completed' THEN 'payable' ELSE 'held' END
         WHERE payment_status='paid' AND settlement_status='unpaid';
+      UPDATE requests SET driver_payout_status='paid', driver_payout_receipt=settlement_reference
+        WHERE driver_payout_status='legacy' AND settlement_status='paid';
     `);
   },
 };

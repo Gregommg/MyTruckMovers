@@ -123,10 +123,11 @@
         </article>
         <article class="card">
           <h2>Paid trips &amp; driver settlements</h2>
-          <p class="note">Only paid and delivered trips can be marked settled. Record the payout receipt/reference after transferring the driver's share.</p>
+          <p id="payoutConfigMessage" class="note"></p>
+          <p class="note">Paid trip earnings are sent by M-Pesa B2C to the driver's account phone after delivery. Trips predating automatic payouts are not sent automatically; review them before initiating a transfer.</p>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Trip</th><th>Driver</th><th>Trip status</th><th>Collection</th><th>Commission</th><th>Driver due</th><th>Settlement</th></tr></thead>
+              <thead><tr><th>Trip</th><th>Driver</th><th>Trip status</th><th>Collection</th><th>Commission</th><th>Driver due</th><th>Automatic M-Pesa</th><th>Settlement</th></tr></thead>
               <tbody id="settlements"></tbody>
             </table>
           </div>

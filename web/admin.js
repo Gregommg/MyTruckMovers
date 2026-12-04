@@ -5,6 +5,7 @@ const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
 const money = (value) => `KES ${Number(value || 0).toLocaleString()}`;
 const date = (value) => value ? new Date(value).toLocaleString() : '-';
 let adminKey = '';
+let payoutEnabled = false;
 
 async function adminApi(path, options = {}) {
   const headers = { 'x-admin-key': adminKey };
@@ -42,6 +43,10 @@ function renderOverview(data) {
   $('#commissionTotal').textContent = money(data.commission);
   $('#payableTotal').textContent = money(data.driverPayable);
   $('#paidTripsTotal').textContent = Number(data.paidTrips || 0).toLocaleString();
+  payoutEnabled = Boolean(data.automaticPayoutEnabled);
+  $('#payoutConfigMessage').textContent = payoutEnabled
+    ? 'Automatic M-Pesa B2C payouts are configured. Funds are sent only after payment verification and delivery.'
+    : 'Automatic payouts are not configured. Add the MPESA_B2C_* settings in Render before enabling driver transfers.';
 }
 
 async function loadSettings() {
@@ -117,11 +122,29 @@ async function loadAccounts() {
 
 async function loadSettlements() {
   const data = await adminApi('settlements');
+  payoutEnabled = Boolean(data.automaticPayoutEnabled);
   $('#settlements').innerHTML = data.rows.length ? data.rows.map((row) => {
-    const settlement = row.settlement_status === 'payable'
-      ? `<button class="button settle-button" data-settle="${Number(row.id)}" type="button">Record payout</button>`
+    const payoutStatus = row.driver_payout_status || 'legacy';
+    const payout = payoutStatus === 'paid'
+      ? `<span class="badge good">Sent</span><small>${esc(row.driver_payout_receipt || 'Confirmed')}</small><small>To ${esc(row.driver_payout_phone || row.driver_phone || '')}</small>`
+      : payoutStatus === 'processing' || payoutStatus === 'initiating'
+        ? `<span class="badge">Processing</span><small>To ${esc(row.driver_payout_phone || '')}</small>`
+        : payoutStatus === 'unknown'
+          ? `<span class="badge warning-badge">Needs reconciliation</span><small>${esc(row.driver_payout_failure || 'Check Daraja transaction status before taking action.')}</small>`
+          : payoutStatus === 'not_required'
+            ? '<span class="badge">No driver share</span>'
+            : payoutStatus === 'failed'
+              ? `<span class="badge warning-badge">Failed</span><small>${esc(row.driver_payout_failure || 'Provider rejected payout.')}</small><button class="button payout-button" data-payout="${Number(row.id)}" type="button">Retry M-Pesa payout</button>`
+              : payoutStatus === 'legacy'
+                ? `<span class="badge">Pre-automation trip</span>${payoutEnabled && row.settlement_status === 'payable' ? `<button class="button payout-button" data-payout="${Number(row.id)}" type="button">Send M-Pesa payout</button>` : ''}`
+                : payoutEnabled
+                  ? '<span class="badge">Awaiting trigger</span>'
+                  : '<span class="badge">B2C not configured</span>';
+    const manualAction = row.settlement_status === 'payable' &&
+      ['not_due', 'failed', 'legacy'].includes(payoutStatus)
+      ? `<button class="button secondary manual-button" data-manual="${Number(row.id)}" type="button">Record manual payout</button>`
       : row.settlement_status === 'paid'
-        ? `Paid <small>${row.settlement_reference ? esc(row.settlement_reference) : ''}</small>`
+        ? `Settled<small>${row.settlement_reference ? esc(row.settlement_reference) : ''}</small>`
         : `<span class="badge">${esc(row.settlement_status || 'held')}</span>`;
     return `<tr>
       <td>#${Number(row.id)}<small>${esc(row.payment_method || 'payment')}</small></td>
@@ -130,20 +153,35 @@ async function loadSettlements() {
       <td>${money(row.price)}</td>
       <td>${money(row.commission_amount)} (${Number(row.commission_percent || 0)}%)</td>
       <td>${money(row.driver_amount)}</td>
-      <td>${settlement}</td>
+      <td>${payout}</td>
+      <td>${manualAction}</td>
     </tr>`;
-  }).join('') : '<tr><td colspan="7" class="empty">No collected trips yet.</td></tr>';
+  }).join('') : '<tr><td colspan="8" class="empty">No collected trips yet.</td></tr>';
 
-  document.querySelectorAll('[data-settle]').forEach((button) => {
+  document.querySelectorAll('[data-payout]').forEach((button) => {
     button.onclick = async () => {
-      const reference = window.prompt('Enter the M-Pesa or bank payout receipt/reference:');
+      if (!window.confirm('Send the driver share to their M-Pesa phone now? Only continue if the trip is delivered and the customer payment is verified.')) return;
+      button.disabled = true;
+      try {
+        await adminApi(`settlements/${button.dataset.payout}/payout`, { method: 'POST' });
+        $('#settlementMessage').textContent = 'Payout request accepted by M-Pesa. Waiting for the final transaction callback.';
+        await Promise.all([loadSettlements(), loadOverview()]);
+      } catch (error) {
+        $('#settlementMessage').textContent = error.message;
+        button.disabled = false;
+      }
+    };
+  });
+  document.querySelectorAll('[data-manual]').forEach((button) => {
+    button.onclick = async () => {
+      const reference = window.prompt('Only after you have transferred the driver share, enter the M-Pesa or bank receipt/reference:');
       if (!reference || !reference.trim()) return;
       button.disabled = true;
       try {
-        await adminApi(`settlements/${button.dataset.settle}/paid`, {
+        await adminApi(`settlements/${button.dataset.manual}/paid`, {
           method: 'POST', body: JSON.stringify({ reference: reference.trim() }),
         });
-        $('#settlementMessage').textContent = 'Payout recorded.';
+        $('#settlementMessage').textContent = 'Manual payout recorded.';
         await Promise.all([loadSettlements(), loadOverview()]);
       } catch (error) {
         $('#settlementMessage').textContent = error.message;

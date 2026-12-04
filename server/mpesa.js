@@ -92,4 +92,4 @@ async function stkQuery(checkoutRequestId) {
   return result; // ResultCode '0' = paid, '1032' = cancelled by user, others = failed/still pending
 }
 
-module.exports = { configured, normalizePhone, stkPush, stkQuery };
+module.exports = { configured, normalizePhone, getToken, stkPush, stkQuery };

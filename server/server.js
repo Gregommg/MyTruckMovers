@@ -17,6 +17,8 @@ const mpesa = require('./mpesa');
 const paymentValidation = require('./payment-validation');
 const notifications = require('./notifications');
 const fileStorage = require('./file-storage');
+const mpesaB2c = require('./mpesa-b2c');
+const driverPayouts = require('./driver-payouts');
 const { sendMail } = require('./mailer');
 const crypto2 = require('crypto');
 
@@ -98,6 +100,17 @@ async function ensurePlatformSettings() {
     ON CONFLICT (setting_key) DO NOTHING`).run('commission_percent', String(DEFAULT_COMMISSION_PERCENT));
 }
 
+async function initiateDriverPayout(requestId, options) {
+  return driverPayouts.payEligibleDriver(db, mpesaB2c, requestId, options);
+}
+
+async function processDueDriverPayouts() {
+  const rows = await db.prepare(`SELECT id FROM requests
+    WHERE payment_status='paid' AND status='completed' AND driver_payout_status='not_due'
+    ORDER BY id ASC LIMIT 25`).all();
+  for (const row of rows) await initiateDriverPayout(row.id);
+}
+
 // What each side may see. Name + phone are revealed only after acceptance.
 async function view(r, role) {
   const out = { ...r };
@@ -111,6 +124,14 @@ async function view(r, role) {
     delete out.settlement_status;
     delete out.settled_at;
     delete out.settlement_reference;
+    delete out.driver_payout_status;
+    delete out.driver_payout_phone;
+    delete out.driver_payout_conversation_id;
+    delete out.driver_payout_originator_conversation_id;
+    delete out.driver_payout_receipt;
+    delete out.driver_payout_failure;
+    delete out.driver_payout_requested_at;
+    delete out.driver_payout_completed_at;
     if (revealed && r.driver_id) out.driver = await driverInfo(r.driver_id);
   } else {
     delete out.user_id;
@@ -119,6 +140,14 @@ async function view(r, role) {
     delete out.settlement_status;
     delete out.settled_at;
     delete out.settlement_reference;
+    delete out.driver_payout_status;
+    delete out.driver_payout_phone;
+    delete out.driver_payout_conversation_id;
+    delete out.driver_payout_originator_conversation_id;
+    delete out.driver_payout_receipt;
+    delete out.driver_payout_failure;
+    delete out.driver_payout_requested_at;
+    delete out.driver_payout_completed_at;
     out.customer_price = Number(r.price);
     out.price = Number(r.driver_amount);
     if (revealed) out.user = await db.prepare('SELECT name, phone FROM users WHERE id=?').get(r.user_id);
@@ -426,10 +455,10 @@ app.post('/api/requests', auth('user'), async (req, res) => {
   const commissionAmount = Math.round(q.price * commissionPercent / 100);
   const driverAmount = q.price - commissionAmount;
   const { lastInsertRowid } = await db.prepare(`INSERT INTO requests
-    (user_id,truck_type,item,pickup_lat,pickup_lng,pickup_addr,dest_lat,dest_lng,dest_addr,distance_km,price,expires_at,commission_percent,commission_amount,driver_amount)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(req.user.id, truckType, (item || '').slice(0, 300),
+    (user_id,truck_type,item,pickup_lat,pickup_lng,pickup_addr,dest_lat,dest_lng,dest_addr,distance_km,price,expires_at,commission_percent,commission_amount,driver_amount,driver_payout_status)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(req.user.id, truckType, (item || '').slice(0, 300),
     pickup.lat, pickup.lng, (pickup.addr || '').slice(0, 200), dest.lat, dest.lng, (dest.addr || '').slice(0, 200),
-    q.distanceKm, q.price, Date.now() + RETRY_MS, commissionPercent, commissionAmount, driverAmount);
+    q.distanceKm, q.price, Date.now() + RETRY_MS, commissionPercent, commissionAmount, driverAmount, 'not_due');
   const r = await getReq(lastInsertRowid);
   await broadcastNew(r);
   res.json({ request: await view(r, 'user'), offers: [] });
@@ -521,6 +550,7 @@ app.post('/api/requests/:id/pay/check', auth('user'), async (req, res) => {
       io.to('u:' + r.user_id).emit('payment:updated', { requestId: r.id, status: fresh.payment_status, receipt: fresh.mpesa_receipt });
       notifyUser(r.user_id, fresh.payment_status === 'paid' ? 'Payment received' : 'Payment not completed',
         fresh.payment_status === 'paid' ? 'Your M-Pesa payment was confirmed.' : 'Your M-Pesa payment did not complete.');
+      if (fresh.payment_status === 'paid' && fresh.status === 'completed') await initiateDriverPayout(fresh.id);
     }
     res.json({ status: fresh.payment_status });
   } catch (e) { bad(res, e.message); }
@@ -563,7 +593,61 @@ app.post('/api/payments/callback/:secret', async (req, res) => {
       io.to('u:' + r.user_id).emit('payment:updated', { requestId: r.id, status: fresh.payment_status, receipt: fresh.mpesa_receipt });
       notifyUser(r.user_id, fresh.payment_status === 'paid' ? 'Payment received' : 'Payment not completed',
         fresh.payment_status === 'paid' ? 'Your M-Pesa payment was confirmed.' : 'Your M-Pesa payment did not complete.');
+      if (fresh.payment_status === 'paid' && fresh.status === 'completed') await initiateDriverPayout(fresh.id);
     }
+  }
+  res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+});
+
+app.post('/api/payments/b2c/result/:secret', async (req, res) => {
+  if (!driverPayouts.callbackMatchesSecret(req.params.secret, process.env.MPESA_B2C_CALLBACK_SECRET)) {
+    return res.status(404).json({});
+  }
+  const result = req.body && req.body.Result;
+  const conversationId = String(result && result.ConversationID || '');
+  const originatorId = String(result && result.OriginatorConversationID || '');
+  if (!conversationId || !originatorId) {
+    console.warn('M-Pesa B2C result callback did not include transaction identifiers.');
+    return res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+  }
+  const trip = await db.prepare(`SELECT id FROM requests
+    WHERE driver_payout_conversation_id=? AND driver_payout_originator_conversation_id=?`)
+    .get(conversationId, originatorId);
+  if (!trip) {
+    console.warn('M-Pesa B2C result callback did not match a driver payout.');
+    return res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+  }
+  if (Number(result.ResultCode) === 0) {
+    const receipt = driverPayouts.resultReceipt(result);
+    await db.prepare(`UPDATE requests SET driver_payout_status='paid', driver_payout_receipt=?,
+      driver_payout_failure=NULL, driver_payout_completed_at=CURRENT_TIMESTAMP,
+      settlement_status='paid', settled_at=CURRENT_TIMESTAMP, settlement_reference=?
+      WHERE id=? AND driver_payout_status IN ('processing','unknown')`)
+      .run(receipt, receipt || `M-Pesa B2C trip ${trip.id}`, trip.id);
+  } else {
+    await db.prepare(`UPDATE requests SET driver_payout_status='failed', driver_payout_failure=?,
+      driver_payout_completed_at=CURRENT_TIMESTAMP, settlement_status='payable'
+      WHERE id=? AND driver_payout_status IN ('processing','unknown')`)
+      .run(String(result.ResultDesc || 'M-Pesa reported that the driver payout failed.').slice(0, 250), trip.id);
+  }
+  res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+});
+
+app.post('/api/payments/b2c/timeout/:secret', async (req, res) => {
+  if (!driverPayouts.callbackMatchesSecret(req.params.secret, process.env.MPESA_B2C_CALLBACK_SECRET)) {
+    return res.status(404).json({});
+  }
+  const result = req.body && req.body.Result;
+  const conversationId = String(result && result.ConversationID || '');
+  const originatorId = String(result && result.OriginatorConversationID || '');
+  if (conversationId && originatorId) {
+    await db.prepare(`UPDATE requests SET driver_payout_status='unknown',
+      driver_payout_failure='M-Pesa timed out waiting for a payout response; verify transaction status before retrying.'
+      WHERE driver_payout_conversation_id=? AND driver_payout_originator_conversation_id=?
+        AND driver_payout_status='processing'`)
+      .run(conversationId, originatorId);
+  } else {
+    console.warn('M-Pesa B2C timeout callback did not include transaction identifiers.');
   }
   res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
 });
@@ -682,6 +766,7 @@ app.post('/api/requests/:id/complete', auth('driver'),
     await db.prepare("UPDATE drivers SET availability='empty' WHERE user_id=?").run(r.driver_id);
     await db.prepare(`UPDATE requests SET settlement_status=CASE
       WHEN payment_status='paid' THEN 'payable' ELSE 'unpaid' END WHERE id=?`).run(r.id);
+    await initiateDriverPayout(r.id);
   }));
 
 /* -------------------------------- admin -------------------------------- */
@@ -745,6 +830,7 @@ app.get('/api/admin/overview', admin, async (req, res) => {
     collected: Number(finances.collected || 0),
     commission: Number(finances.commission || 0),
     driverPayable: Number(finances.driver_payable || 0),
+    automaticPayoutEnabled: mpesaB2c.configured(),
   });
 });
 app.get('/api/admin/users', admin, async (req, res) => res.json(await db.prepare(
@@ -791,7 +877,9 @@ app.put('/api/admin/settings', admin, async (req, res) => {
 app.get('/api/admin/settlements', admin, async (req, res) => {
   const rows = await db.prepare(`SELECT r.id, r.status, r.payment_method, r.payment_status, r.price,
     r.commission_percent, r.commission_amount, r.driver_amount, r.settlement_status,
-    r.settled_at, r.settlement_reference, r.created_at, u.name AS driver_name, u.phone AS driver_phone
+    r.settled_at, r.settlement_reference, r.driver_payout_status, r.driver_payout_phone,
+    r.driver_payout_receipt, r.driver_payout_failure, r.created_at,
+    u.name AS driver_name, u.phone AS driver_phone
     FROM requests r LEFT JOIN users u ON u.id=r.driver_id
     WHERE r.payment_status='paid' ORDER BY r.id DESC LIMIT 100`).all();
   const totals = await db.prepare(`SELECT
@@ -799,16 +887,26 @@ app.get('/api/admin/settlements', admin, async (req, res) => {
     COALESCE(SUM(CASE WHEN payment_status='paid' AND status='completed' AND settlement_status='payable' THEN driver_amount ELSE 0 END),0) AS driver_payable,
     COALESCE(SUM(CASE WHEN payment_status='paid' AND status='completed' THEN commission_amount ELSE 0 END),0) AS commission_earned
     FROM requests`).get();
-  res.json({ rows, totals });
+  res.json({ rows, totals, automaticPayoutEnabled: mpesaB2c.configured() });
 });
 app.post('/api/admin/settlements/:id/paid', admin, async (req, res) => {
   const reference = String(req.body.reference || '').trim().slice(0, 100);
   if (!reference) return bad(res, 'Enter the payout receipt or reference');
   const result = await db.prepare(`UPDATE requests SET settlement_status='paid', settled_at=CURRENT_TIMESTAMP,
-    settlement_reference=? WHERE id=? AND status='completed' AND payment_status='paid' AND settlement_status='payable'`)
-    .run(reference, req.params.id);
+    settlement_reference=?, driver_payout_status='paid', driver_payout_receipt=?,
+    driver_payout_completed_at=CURRENT_TIMESTAMP, driver_payout_failure=NULL
+    WHERE id=? AND status='completed' AND payment_status='paid' AND settlement_status='payable'
+      AND driver_payout_status IN ('not_due','failed','legacy')`)
+    .run(reference, reference, req.params.id);
   if (!result.changes) return bad(res, 'This trip is not currently payable', 409);
   res.json({ ok: true });
+});
+app.post('/api/admin/settlements/:id/payout', admin, async (req, res) => {
+  const result = await initiateDriverPayout(req.params.id, { retryFailed: true, allowLegacy: true });
+  if (result.status === 'not_configured') return bad(res, 'M-Pesa B2C payouts are not configured in Render.', 503);
+  if (result.status === 'not_due') return bad(res, 'This trip is not eligible for an automatic payout or already has one in progress.', 409);
+  if (result.status === 'failed' || result.status === 'unknown') return bad(res, result.error || 'Payout needs reconciliation.', 502);
+  res.status(202).json(result);
 });
 app.get('/api/admin/drivers', admin, async (req, res) => res.json(await db.prepare(
   `SELECT u.id,u.name,u.email,u.phone,u.created_at,d.truck_reg,d.truck_type,d.verified,d.availability,
@@ -873,6 +971,12 @@ setInterval(async () => {
 app.use((err, req, res, next) => { console.error(err); bad(res, 'Server error', 500); });
 db.init().then(ensurePlatformSettings).then(() => {
   server.listen(PORT, () => console.log(`MyTruckMovers running on http://localhost:${PORT}`));
+  if (!mpesaB2c.configured()) console.warn('Automatic driver payouts are disabled until MPESA_B2C_* settings are configured.');
+  processDueDriverPayouts().catch((error) => console.error('Due driver payout processing failed:', error.message));
+  const payoutTimer = setInterval(() => {
+    processDueDriverPayouts().catch((error) => console.error('Due driver payout processing failed:', error.message));
+  }, 60 * 1000);
+  payoutTimer.unref();
 }).catch((error) => {
   console.error('Could not connect to PostgreSQL or initialize the schema:', error);
   process.exit(1);
